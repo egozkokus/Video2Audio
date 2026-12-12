@@ -106,8 +106,10 @@ fn cleanup_on_exit(app: &tauri::AppHandle) {
     }
     #[cfg(feature = "portable")]
     {
-        let ffmpeg_temp = std::env::temp_dir().join("video2audio");
-        let _ = std::fs::remove_dir_all(&ffmpeg_temp);
+        // Only this copy's folder: other copies may still be running.
+        let _ = std::fs::remove_dir_all(ffmpeg::portable_ffmpeg_dir());
+        // %TEMP%\video2audio itself goes only when no other folder is left in it.
+        let _ = std::fs::remove_dir(std::env::temp_dir().join("video2audio"));
     }
 }
 
@@ -166,6 +168,8 @@ fn main() {
 
     #[cfg(feature = "portable")]
     let ffmpeg_path = ffmpeg::extract_ffmpeg_to_temp().expect("Fatal: failed to extract ffmpeg");
+    #[cfg(feature = "portable")]
+    ffmpeg::remove_stale_ffmpeg_dirs();
 
     dialog::warmup_file_dialog();
 

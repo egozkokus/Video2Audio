@@ -80,9 +80,9 @@ pub async fn convert_file(
     let state = app.state::<AppState>();
     let ffmpeg_path = state.ffmpeg_path.clone();
 
-    // Every portable copy extracts ffmpeg to the same temp folder and deletes
-    // that folder when it closes. If another copy closed since this one
-    // started, extract it again.
+    // The portable ffmpeg lives in this copy's own temp folder, but a disk
+    // cleanup, or an older version of the app closing, can still remove it.
+    // Extract it again if it is gone.
     #[cfg(feature = "portable")]
     if !ffmpeg_path.exists() {
         crate::ffmpeg::extract_ffmpeg_to_temp().map_err(|_| "err_launch_failed".to_string())?;
