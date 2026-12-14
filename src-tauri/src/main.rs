@@ -10,7 +10,7 @@ mod process;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 pub(crate) struct AppState {
     pub(crate) child_pid: Mutex<Option<u32>>,
@@ -24,6 +24,16 @@ pub(crate) struct AppState {
 
 /// Read startup paths after the frontend is ready, then validate them through
 /// the same command used by the file picker. argv already preserves spaces.
+/// Paths from later launches (the Explorer menu on several files, a drop on the
+/// shortcut), kept for the window that is already open until it takes them.
+#[derive(Default)]
+pub(crate) struct PendingPaths(Mutex<Vec<String>>);
+
+#[tauri::command]
+fn take_pending_paths(pending: tauri::State<PendingPaths>) -> Vec<String> {
+    std::mem::take(&mut *pending.0.lock().unwrap())
+}
+
 #[tauri::command]
 fn get_startup_files() -> Vec<String> {
     std::env::args_os()
@@ -122,66 +132,33 @@ fn cleanup_on_exit(app: &tauri::AppHandle) {
     }
 }
 
-/// Headless conversion triggered by Windows context menu (installer only).
-/// Launched as: Video2Audio.exe --convert "C:\path\to\file.mkv"
-/// Converts to MP3 192kbps / 44100Hz in the same folder, then exits.
-#[cfg(not(feature = "portable"))]
-fn try_context_menu_convert() -> bool {
-    let args: Vec<String> = std::env::args().collect();
-    if args.len() != 3 || args[1] != "--convert" {
-        return false;
-    }
-
-    let input = PathBuf::from(&args[2]);
-    if !input.is_file() {
-        return true;
-    }
-
-    let parent = input.parent().unwrap_or(std::path::Path::new("."));
-    let stem = input.file_stem().unwrap_or_default().to_string_lossy();
-
-    // Avoid overwriting the source when it is already .mp3
-    let output = if input.extension().map(|e| e.to_ascii_lowercase()) == Some(std::ffi::OsString::from("mp3")) {
-        parent.join(format!("{} (192kbps).mp3", stem))
-    } else {
-        parent.join(format!("{}.mp3", stem))
-    };
-
-    let ffmpeg_path = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join("ffmpeg.exe")))
-        .unwrap_or_else(|| PathBuf::from("ffmpeg.exe"));
-
-    use std::os::windows::process::CommandExt;
-    let _ = std::process::Command::new(&ffmpeg_path)
-        .args([
-            "-y", "-threads", "0",
-            "-i", &input.to_string_lossy(),
-            "-map", "0:a:0",
-            "-codec:a", "libmp3lame",
-            "-b:a", "192k",
-            "-ar", "44100",
-            &output.to_string_lossy(),
-        ])
-        .creation_flags(0x08000000)
-        .status();
-
-    true
-}
-
 fn main() {
-    #[cfg(not(feature = "portable"))]
-    if try_context_menu_convert() {
-        return;
-    }
-
     #[cfg(feature = "portable")]
     let ffmpeg_path = ffmpeg::extract_ffmpeg_to_temp().expect("Fatal: failed to extract ffmpeg");
 
     dialog::warmup_file_dialog();
 
     let builder = tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init());
+        // First plugin, as its docs require. A second launch hands its paths
+        // to this window and exits: Explorer starts one process per selected
+        // file, and they all end up in one list.
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            let paths: Vec<String> = argv
+                .into_iter()
+                .skip(1)
+                .filter(|arg| arg != "--convert")
+                .collect();
+            if !paths.is_empty() {
+                app.state::<PendingPaths>().0.lock().unwrap().extend(paths);
+                let _ = app.emit("pending-paths", ());
+            }
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .manage(PendingPaths::default());
 
     #[cfg(feature = "portable")]
     let builder = builder.manage(AppState {
@@ -221,6 +198,7 @@ fn main() {
             media::scan_folder,
             media::cancel_scan,
             get_startup_files,
+            take_pending_paths,
             build_source_output_paths,
             open_in_explorer
         ])
