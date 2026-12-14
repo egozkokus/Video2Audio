@@ -65,3 +65,24 @@ pub(crate) fn resume_process(pid: u32) {
         }
     }
 }
+
+/// Whether a process with this id is still running. When it cannot tell (for
+/// example access denied), it answers yes, so that process's files are left alone.
+#[cfg(feature = "portable")]
+pub(crate) fn is_process_alive(pid: u32) -> bool {
+    unsafe {
+        let handle = windows_sys::Win32::System::Threading::OpenProcess(
+            0x1000, // PROCESS_QUERY_LIMITED_INFORMATION
+            0,
+            pid,
+        );
+        if handle.is_null() {
+            // ERROR_INVALID_PARAMETER: no process has this id.
+            return windows_sys::Win32::Foundation::GetLastError() != 87;
+        }
+        let mut code = 0u32;
+        let ok = windows_sys::Win32::System::Threading::GetExitCodeProcess(handle, &mut code);
+        windows_sys::Win32::Foundation::CloseHandle(handle);
+        ok == 0 || code == 259 // STILL_ACTIVE
+    }
+}

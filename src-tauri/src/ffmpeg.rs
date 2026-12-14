@@ -4,9 +4,37 @@ use std::path::PathBuf;
 #[cfg(feature = "portable")]
 const FFMPEG_BYTES: &[u8] = include_bytes!("../binaries/ffmpeg-x86_64-pc-windows-msvc.exe");
 
+/// The portable build keeps ffmpeg in %TEMP%\video2audio\<process id>, one
+/// folder per running copy, so closing one copy never removes the ffmpeg that
+/// another copy is using.
+#[cfg(feature = "portable")]
+pub fn portable_ffmpeg_dir() -> PathBuf {
+    std::env::temp_dir()
+        .join("video2audio")
+        .join(std::process::id().to_string())
+}
+
+/// Remove the folders of copies that ended without cleaning up (killed,
+/// crashed, or closed while ffmpeg was still exiting). Running copies keep theirs.
+#[cfg(feature = "portable")]
+pub fn remove_stale_ffmpeg_dirs() {
+    let Ok(entries) = std::fs::read_dir(std::env::temp_dir().join("video2audio")) else {
+        return;
+    };
+    let own = std::process::id();
+    for entry in entries.flatten() {
+        let pid = entry.file_name().to_str().and_then(|n| n.parse::<u32>().ok());
+        if let Some(pid) = pid {
+            if pid != own && !crate::process::is_process_alive(pid) {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+}
+
 #[cfg(feature = "portable")]
 pub fn extract_ffmpeg_to_temp() -> Result<PathBuf, String> {
-    let temp_dir = std::env::temp_dir().join("video2audio");
+    let temp_dir = portable_ffmpeg_dir();
     std::fs::create_dir_all(&temp_dir)
         .map_err(|e| format!("Failed to create temp dir: {}", e))?;
 
