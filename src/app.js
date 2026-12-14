@@ -571,8 +571,12 @@ listen('tauri://drag-drop', async (event) => {
   dragOverlay.classList.add('hidden');
   if (isConverting) return;
   if (!event.payload || !event.payload.paths || event.payload.paths.length === 0) return;
-  const paths = event.payload.paths;
+  await loadPaths(event.payload.paths);
+});
 
+// Files and folders from a drop, the command line or a later launch: folders
+// are scanned, loose files validated.
+async function loadPaths(paths) {
   scanCancelled = false;
   showLoading(true);
   try {
@@ -613,7 +617,7 @@ listen('tauri://drag-drop', async (event) => {
   } finally {
     showLoading(false);
   }
-});
+}
 
 // ============ Convert ============
 let conversionId = 0;
@@ -924,3 +928,37 @@ openFolderBtn.addEventListener('click', () => {
   if (!lastOutputPath) return;
   invoke('open_in_explorer', { path: lastOutputPath });
 });
+
+// Pull startup paths only after all UI state and event handlers are ready.
+// Loading files never starts conversion; the user keeps control of settings.
+// Paths that later launches passed to this window. They wait while a
+// conversion is being prepared or runs, then join the list.
+let pendingTimer = null;
+async function takePendingPaths() {
+  if (isConverting || isPreparingConvert) {
+    if (!pendingTimer) pendingTimer = setTimeout(() => { pendingTimer = null; takePendingPaths(); }, 500);
+    return;
+  }
+  const paths = await invoke('take_pending_paths');
+  if (paths.length > 0) await loadPaths(paths);
+}
+
+async function loadStartupFiles() {
+  // Do not let a user-started batch race with startup validation and updateUI.
+  isPreparingConvert = true;
+  try {
+    // Listen first: a launch that arrives meanwhile is then never missed.
+    await listen('pending-paths', () => takePendingPaths());
+    const paths = (await invoke('get_startup_files')).concat(await invoke('take_pending_paths'));
+    if (paths.length === 0) return;
+    await loadPaths(paths);
+  } catch (e) {
+    console.error('Startup file loading error:', e);
+    showNotice(t('err_load_failed'), 'warning');
+  } finally {
+    isPreparingConvert = false;
+    convertBtn.disabled = selectedFiles.length === 0;
+  }
+}
+
+loadStartupFiles();
