@@ -10,7 +10,7 @@ mod process;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 pub(crate) struct AppState {
     pub(crate) child_pid: Mutex<Option<u32>>,
@@ -24,6 +24,16 @@ pub(crate) struct AppState {
 
 /// Read startup paths after the frontend is ready, then validate them through
 /// the same command used by the file picker. argv already preserves spaces.
+/// Paths from later launches (the Explorer menu on several files, a drop on the
+/// shortcut), kept for the window that is already open until it takes them.
+#[derive(Default)]
+pub(crate) struct PendingPaths(Mutex<Vec<String>>);
+
+#[tauri::command]
+fn take_pending_paths(pending: tauri::State<PendingPaths>) -> Vec<String> {
+    std::mem::take(&mut *pending.0.lock().unwrap())
+}
+
 #[tauri::command]
 fn get_startup_files() -> Vec<String> {
     std::env::args_os()
@@ -129,7 +139,26 @@ fn main() {
     dialog::warmup_file_dialog();
 
     let builder = tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init());
+        // First plugin, as its docs require. A second launch hands its paths
+        // to this window and exits: Explorer starts one process per selected
+        // file, and they all end up in one list.
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            let paths: Vec<String> = argv
+                .into_iter()
+                .skip(1)
+                .filter(|arg| arg != "--convert")
+                .collect();
+            if !paths.is_empty() {
+                app.state::<PendingPaths>().0.lock().unwrap().extend(paths);
+                let _ = app.emit("pending-paths", ());
+            }
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .manage(PendingPaths::default());
 
     #[cfg(feature = "portable")]
     let builder = builder.manage(AppState {
@@ -169,6 +198,7 @@ fn main() {
             media::scan_folder,
             media::cancel_scan,
             get_startup_files,
+            take_pending_paths,
             build_source_output_paths,
             open_in_explorer
         ])

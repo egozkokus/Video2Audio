@@ -43,19 +43,22 @@ v2a_restore_legacy_done:
 !macroend
 
 ; The menu opens the normal UI; it does not start a headless conversion.
+; SHCTX: HKLM when installed for all users (perMachine), HKCU otherwise.
+; MultiSelectModel=Player: Explorer hides a Document verb above 15 selected items.
 !macro _RegisterContextMenu EXT
-  WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.${EXT}\shell\V2A_Convert" "" "$R1"
-  WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.${EXT}\shell\V2A_Convert" "Icon" '"$INSTDIR\${MAINBINARYNAME}.exe",0'
-  WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.${EXT}\shell\V2A_Convert\command" "" '"$INSTDIR\${MAINBINARYNAME}.exe" "%1"'
+  WriteRegStr SHCTX "Software\Classes\SystemFileAssociations\.${EXT}\shell\V2A_Convert" "" "$R1"
+  WriteRegStr SHCTX "Software\Classes\SystemFileAssociations\.${EXT}\shell\V2A_Convert" "Icon" '"$INSTDIR\${MAINBINARYNAME}.exe",0'
+  WriteRegStr SHCTX "Software\Classes\SystemFileAssociations\.${EXT}\shell\V2A_Convert" "MultiSelectModel" "Player"
+  WriteRegStr SHCTX "Software\Classes\SystemFileAssociations\.${EXT}\shell\V2A_Convert\command" "" '"$INSTDIR\${MAINBINARYNAME}.exe" "%1"'
 !macroend
 
 ; Remove only a verb whose command still belongs to this installation.
 !macro _UnregisterOwnedContextMenu EXT VERB TAG
-  ReadRegStr $R0 HKCU "Software\Classes\SystemFileAssociations\.${EXT}\shell\${VERB}\command" ""
+  ReadRegStr $R0 SHCTX "Software\Classes\SystemFileAssociations\.${EXT}\shell\${VERB}\command" ""
   StrCmp $R0 '"$INSTDIR\${MAINBINARYNAME}.exe" "%1"' v2a_remove_${TAG}_${EXT}_${VERB}
   StrCmp $R0 '"$INSTDIR\${MAINBINARYNAME}.exe" --convert "%1"' 0 v2a_remove_done_${TAG}_${EXT}_${VERB}
 v2a_remove_${TAG}_${EXT}_${VERB}:
-  DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.${EXT}\shell\${VERB}"
+  DeleteRegKey SHCTX "Software\Classes\SystemFileAssociations\.${EXT}\shell\${VERB}"
 v2a_remove_done_${TAG}_${EXT}_${VERB}:
 !macroend
 
