@@ -44,9 +44,11 @@ v2a_restore_legacy_done:
 
 ; The menu opens the normal UI; it does not start a headless conversion.
 ; SHCTX: HKLM when installed for all users (perMachine), HKCU otherwise.
+; MultiSelectModel=Player: Explorer hides a Document verb above 15 selected items.
 !macro _RegisterContextMenu EXT
   WriteRegStr SHCTX "Software\Classes\SystemFileAssociations\.${EXT}\shell\V2A_Convert" "" "$R1"
   WriteRegStr SHCTX "Software\Classes\SystemFileAssociations\.${EXT}\shell\V2A_Convert" "Icon" '"$INSTDIR\${MAINBINARYNAME}.exe",0'
+  WriteRegStr SHCTX "Software\Classes\SystemFileAssociations\.${EXT}\shell\V2A_Convert" "MultiSelectModel" "Player"
   WriteRegStr SHCTX "Software\Classes\SystemFileAssociations\.${EXT}\shell\V2A_Convert\command" "" '"$INSTDIR\${MAINBINARYNAME}.exe" "%1"'
 !macroend
 
